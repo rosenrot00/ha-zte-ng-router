@@ -403,13 +403,7 @@ class ZtePausePollingSwitch(SwitchEntity):
             cancel_polling()
 
     async def _resume_polling(self) -> None:
-        api = self._store.get("api")
-
-        # The router session may have been invalidated by browser activity during
-        # the pause. Force a re-login before the next coordinator refresh.
-        if api is not None:
-            api.invalidate_session()
-
+        # Normal polling already retries an expired session.
         schedule_polling = self._store.get("schedule_polling")
         if callable(schedule_polling):
             schedule_polling()

@@ -10,6 +10,7 @@
           "verify_tls": "Verify TLS certificate",
           "tls_fingerprint": "TLS certificate SHA-256 fingerprint (optional)",
           "scan_interval": "Slow polling interval (seconds)",
+          "fast_scan_interval": "Fast polling interval (seconds)",
           "track_wifi_clients": "Track network clients (Wi-Fi and LAN)",
           "client_consider_home": "Client absence grace period (seconds)"
         },
@@ -28,7 +29,8 @@
       }
     },
     "error": {
-      "invalid_scan_interval": "The polling interval must be between 5 and 3600 seconds.",
+      "invalid_scan_interval": "The slow polling interval must be between 5 and 3600 seconds.",
+      "invalid_fast_scan_interval": "The fast polling interval must be between 2 and 3600 seconds.",
       "invalid_auth": "The router rejected the password.",
       "cannot_connect": "Could not log in to the router. Check the router URL and that it is reachable.",
       "invalid_tls_fingerprint": "Enter a SHA-256 fingerprint with 64 hexadecimal characters, optionally separated by colons.",
@@ -52,6 +54,7 @@
           "verify_tls": "Verify TLS certificate",
           "tls_fingerprint": "TLS certificate SHA-256 fingerprint (optional)",
           "scan_interval": "Slow polling interval (seconds)",
+          "fast_scan_interval": "Fast polling interval (seconds)",
           "track_wifi_clients": "Track network clients (Wi-Fi and LAN)",
           "client_consider_home": "Client absence grace period (seconds)",
           "sms_event_content": "Include sender and text in received SMS events",

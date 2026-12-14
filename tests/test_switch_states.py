@@ -1,11 +1,12 @@
 """Offline switch-state tests; no router actions are executed."""
 
 import importlib.util
+from datetime import datetime, timezone
 from pathlib import Path
 import sys
 import types
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from ha_exceptions import HomeAssistantError, ServiceValidationError
 from ha_entities import Entity
@@ -55,6 +56,42 @@ def load_switches():
 
 
 switches = load_switches()
+
+
+class PausePollingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_manual_and_automatic_resume_reuse_the_router_session(self):
+        for automatic in (False, True):
+            with self.subTest(automatic=automatic):
+                store = {
+                    "api": Mock(),
+                    "cancel_polling": Mock(),
+                    "schedule_polling": Mock(),
+                    "coordinator": AsyncMock(),
+                    "coordinator_fast": AsyncMock(),
+                }
+                hass = types.SimpleNamespace(data={"zte_ng_router": {"entry": store}})
+                entry = types.SimpleNamespace(entry_id="entry")
+                switch = switches.ZtePausePollingSwitch(hass, entry, "Router")
+                switch.async_write_ha_state = Mock()
+                now = datetime.now(timezone.utc)
+                with (
+                    patch.object(switches, "dt_util", utcnow=lambda: now),
+                    patch.object(switches, "async_call_later") as later,
+                ):
+                    await switch.async_turn_on()
+                    self.assertTrue(switch.is_on)
+                    store["cancel_polling"].assert_called_once()
+                    self.assertEqual(later.call_args.args[1], 300)
+                    if automatic:
+                        await later.call_args.args[2](now)
+                    else:
+                        await switch.async_turn_off()
+                        later.return_value.assert_called_once()
+                    self.assertFalse(switch.is_on)
+                store["api"].invalidate_session.assert_not_called()
+                store["schedule_polling"].assert_called_once()
+                for key in ("coordinator", "coordinator_fast"):
+                    store[key].async_request_refresh.assert_awaited_once()
 
 
 class SwitchStateTests(unittest.TestCase):

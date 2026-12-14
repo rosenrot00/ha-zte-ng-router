@@ -1157,48 +1157,25 @@ class ZteRouterApi:
             "total_bw_mhz": total_bw_mhz,
         }
 
-    async def _async_goform_update_fast(self) -> dict[str, Any] | None:
+    async def _async_goform_update_fast(self) -> dict[str, Any]:
         """Fetch only fast-changing stats via GoForm API."""
-        (
-            rx_resp,
-            tx_resp,
-            time_resp,
-            status_resp,
-            cpu_usage_resp,
-            cpu_load_resp,
-            cpuload_resp,
-        ) = await asyncio.gather(
-            self._async_goform_get("flux_realtime_rx_thrpt"),
-            self._async_goform_get("flux_realtime_tx_thrpt"),
-            self._async_goform_get("flux_realtime_time"),
-            self._async_goform_get("ppp_status"),
-            self._async_goform_get("cpu_usage"),
-            self._async_goform_get("cpu_load"),
-            self._async_goform_get("cpuload"),
+        traffic_fields = ("flux_realtime_rx_thrpt", "flux_realtime_tx_thrpt", "flux_realtime_time")
+        cpu_fields = ("cpu_usage", "cpu_load", "cpuload")
+        values = await self._async_goform_get_fields(
+            [*traffic_fields, "ppp_status", *cpu_fields]
         )
-        if not any(
-            node.get(key) not in (None, "", "-", "null")
-            for node, key in (
-                (rx_resp, "flux_realtime_rx_thrpt"),
-                (tx_resp, "flux_realtime_tx_thrpt"),
-                (time_resp, "flux_realtime_time"),
-            )
-        ):
+        if not any(values[key] not in (None, "", "-", "null") for key in traffic_fields):
             raise RuntimeError("GoForm fast update returned no usable values")
         return {
             "wan": {
-                "current_wan_status": status_resp.get("ppp_status"),
-                "real_time": time_resp.get("flux_realtime_time"),
+                "current_wan_status": values["ppp_status"],
+                "real_time": values["flux_realtime_time"],
             },
             "wwandst": {
-                "real_rx_speed": rx_resp.get("flux_realtime_rx_thrpt"),
-                "real_tx_speed": tx_resp.get("flux_realtime_tx_thrpt"),
+                "real_rx_speed": values["flux_realtime_rx_thrpt"],
+                "real_tx_speed": values["flux_realtime_tx_thrpt"],
             },
-            "device": {
-                "cpu_usage": cpu_usage_resp.get("cpu_usage"),
-                "cpu_load": cpu_load_resp.get("cpu_load"),
-                "cpuload": cpuload_resp.get("cpuload"),
-            },
+            "device": {key: values[key] for key in cpu_fields},
         }
 
     async def _async_ensure_logged_in(self, *, force: bool = False) -> None:
@@ -1677,26 +1654,6 @@ class ZteRouterApi:
                 self._optional_ubus_retry_at.pop(name, None)
         return results
     
-    def invalidate_session(self) -> None:
-        """Mark the current session as invalid to force a re-login on the next request.
-
-        Call this whenever an external action (e.g. browser login, pause-polling end)
-        may have invalidated the router session so that the next coordinator refresh
-        will always perform a fresh login instead of reusing stale credentials.
-        For GoForm mode the dedicated session is also discarded so that a fresh
-        cookie jar is used on the next login attempt.
-        """
-        self._mark_session_stale()
-        # GoForm: close the current dedicated session so the next login starts
-        # with a fresh cookie jar instead of reusing stale cookies.
-        goform_session = self._goform_session
-        self._goform_session = None
-        if goform_session is not None and not goform_session.closed:
-            if self.hass is not None:
-                self.hass.async_create_task(goform_session.close())
-            else:
-                asyncio.create_task(goform_session.close())
-
     def build_ubus_call(
         self,
         service: str,
@@ -1926,6 +1883,7 @@ class ZteRouterApi:
                 "service": "zwrt_mc.device.manager",
                 "method": "get_device_info",
                 "params": {"deviceInfoList": ["cpuinfo", "meminfo"]},
+                "optional": True,
             },
         ]
 

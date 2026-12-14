@@ -15,7 +15,7 @@ This integration targets **recent ZTE NG router platforms** with a shared firmwa
 <img width="241" height="340" alt="image" src="https://github.com/user-attachments/assets/5c20d64b-420c-4eb6-9755-0bcd7ee9628e" />
 <img width="232" height="317" alt="image" src="https://github.com/user-attachments/assets/f106729c-4dea-4360-8d36-cc292df123d0" />
 
-> ⚠️ Support depends on **firmware version and operator customizations**. Please keep in mind that while this integration is running, you will be logged out from the webui on every poll as only a single login is allowed on these devices.
+> ⚠️ Support depends on **firmware version and operator customizations**. On routers that allow only one session, enable **Pause polling (5 min)** before signing in to the router's web interface. See [Polling Groups](#polling-groups).
 
 If you face any issue with this integration, consider contributing that information via an issue.
 
@@ -64,9 +64,22 @@ Network client hostnames are not translated.
 - **Slow/full** (default 60 seconds): other sensors, including monthly traffic,
   data limit settings/status, reset schedule, firmware status/progress and GNSS.
 
-Both intervals are configurable. Daily and packet counters are already returned
+Set both intervals independently during setup or later under **Configure**.
+The fast interval accepts 2 to 3600 seconds and the slow interval accepts
+5 to 3600 seconds. Changing one does not change the other. If a refresh is
+still running when the same group's next interval starts, that poll is
+skipped rather than queued.
+
+The **Pause polling (5 min)** switch stops both timers. Turn it off to resume
+early, or wait for polling to resume automatically. Both groups reuse the
+existing session after a pause. If a browser login invalidated that session,
+the integration may need to log in again and sign the browser out.
+
+Daily and packet counters are already returned
 by the fast traffic request; RAM adds `meminfo` to the existing CPU request.
 These sensors therefore do not add HTTP requests to the fast polling cycle.
+If the router denies access to CPU/RAM alone, the integration keeps the
+traffic readings without logging in again.
 Manual firmware actions request a full refresh without moving firmware metadata
 into permanent fast polling.
 

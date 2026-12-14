@@ -186,6 +186,64 @@ class FeatureSensorTests(unittest.TestCase):
 
 
 class PollingGroupTests(unittest.IsolatedAsyncioTestCase):
+    async def test_goform_null_cpu_replies_keep_traffic_and_session(self):
+        router = api()
+        router._api_mode = "goform"
+        router._session_id = None
+        router._async_ensure_logged_in = AsyncMock()
+
+        async def get_field(field):
+            if field in ("cpu_usage", "cpu_load", "cpuload"):
+                return None
+            return {field: 0}
+
+        router._async_goform_get = AsyncMock(side_effect=get_field)
+        result = await router.async_update_fast()
+        self.assertEqual(result["wwandst"], {"real_rx_speed": 0, "real_tx_speed": 0})
+        self.assertEqual(result["device"], {"cpu_usage": None, "cpu_load": None, "cpuload": None})
+        self.assertEqual(router._async_goform_get.await_count, 7)
+        router._async_ensure_logged_in.assert_not_awaited()
+
+    async def test_fast_poll_reauthenticates_only_if_required_reads_are_denied(self):
+        for expired in (False, True):
+            with self.subTest(expired=expired):
+                router = api()
+                sessions = []
+
+                async def login():
+                    router._logged_in = True
+                    router._session_id = "new-session"
+
+                router.async_init_session = AsyncMock()
+                router.async_login = AsyncMock(side_effect=login)
+
+                def post(_url, *, data, **_):
+                    calls = json.loads(data)
+                    sessions.append(calls[0]["params"][0])
+                    reply = []
+                    for call in calls:
+                        sid, _, method, _ = call["params"]
+                        if (expired and sid == "test-session") or method == "get_device_info":
+                            reply.append({"id": call["id"], "error": {"code": -32002}})
+                        else:
+                            reply.append({"id": call["id"], "result": [0, {"ok": True}]})
+                    context = AsyncMock()
+                    context.__aenter__.return_value = types.SimpleNamespace(
+                        raise_for_status=lambda: None, text=AsyncMock(return_value=json.dumps(reply))
+                    )
+                    return context
+
+                router._session = types.SimpleNamespace(post=post)
+                for _ in range(2):
+                    result = await router.async_update_fast()
+                    self.assertEqual(result, {"wan": {"ok": True}, "wwandst": {"ok": True}, "device": {}})
+                self.assertEqual(router.async_login.await_count, int(expired))
+                self.assertEqual(
+                    sessions,
+                    ["test-session", "new-session", "new-session"]
+                    if expired else ["test-session", "test-session"],
+                )
+
     async def test_polls_fail_when_there_are_no_usable_replies(self):
         for reply in (
             {"success": False, "data": {"ignored": "false success"}},

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta
 
@@ -123,6 +124,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         track_clients=options.get(CONF_TRACK_CLIENTS, data.get(CONF_TRACK_CLIENTS, False)),
     )
 
+    # A coordinator would queue every timer tick behind a slow refresh. Track
+    # each group separately, including refreshes requested outside the timers.
+    full_update_lock = asyncio.Lock()
+    fast_update_lock = asyncio.Lock()
+
     async def _async_update_data() -> dict[str, Any]:
         """Fetch data from the router."""
         pause_until: datetime | None = hass.data.get(DOMAIN, {}).get(entry.entry_id, {}).get("pause_until")
@@ -130,7 +136,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Return last known data without polling
             return coordinator.data or {}
         try:
-            data = await api.async_update_all()
+            async with full_update_lock:
+                data = await api.async_update_all()
             if data is None:
                 raise UpdateFailed("No data returned from router")
             async_update_device_info(hass, entry.entry_id, name, data)
@@ -152,7 +159,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # Return last known fast data without polling
             return coordinator_fast.data or {}
         try:
-            fast_data = await api.async_update_fast()
+            async with fast_update_lock:
+                fast_data = await api.async_update_fast()
             if fast_data is None:
                 raise UpdateFailed("No fast data returned from router")
             return fast_data
@@ -201,10 +209,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
 
         async def _refresh_full(_now: datetime) -> None:
-            await coordinator.async_refresh()
+            if not full_update_lock.locked():
+                await coordinator.async_refresh()
 
         async def _refresh_fast(_now: datetime) -> None:
-            await coordinator_fast.async_refresh()
+            if not fast_update_lock.locked():
+                await coordinator_fast.async_refresh()
 
         poll_unsubs.extend(
             (

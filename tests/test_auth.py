@@ -346,13 +346,14 @@ class UserStepTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_password_shows_error_and_keeps_typed_values(self):
         FakeApi.outcome = ZteAuthError("rejected")
         flow = _flow()
-        await flow.async_step_user(dict(USER_INPUT, host="https://router.example"))
+        await flow.async_step_user(dict(USER_INPUT, host="https://router.example", fast_scan_interval=30))
 
         flow.async_create_entry.assert_not_called()
         kwargs = flow.async_show_form.call_args.kwargs
         self.assertEqual(kwargs["errors"], {"base": "invalid_auth"})
         self.assertEqual(_schema_default(kwargs["data_schema"], "host"), "https://router.example")
         self.assertEqual(_schema_default(kwargs["data_schema"], "name"), "My router")
+        self.assertEqual(_schema_default(kwargs["data_schema"], "fast_scan_interval"), 30)
 
     async def test_unreachable_router_shows_cannot_connect(self):
         FakeApi.outcome = RuntimeError("no route")
@@ -362,12 +363,14 @@ class UserStepTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(flow.async_show_form.call_args.kwargs["errors"], {"base": "cannot_connect"})
 
     async def test_invalid_scan_interval_does_not_try_to_log_in(self):
-        flow = _flow()
-        await flow.async_step_user(dict(USER_INPUT, scan_interval=1))
-        self.assertEqual(FakeApi.instances, [])
-        self.assertEqual(
-            flow.async_show_form.call_args.kwargs["errors"], {"base": "invalid_scan_interval"}
-        )
+        for key in ("scan_interval", "fast_scan_interval"):
+            with self.subTest(key=key):
+                flow = _flow()
+                await flow.async_step_user({**USER_INPUT, key: 1})
+                self.assertEqual(FakeApi.instances, [])
+                self.assertEqual(
+                    flow.async_show_form.call_args.kwargs["errors"], {"base": f"invalid_{key}"}
+                )
 
 
 class ReauthTests(unittest.IsolatedAsyncioTestCase):
@@ -426,7 +429,7 @@ class TranslationTests(unittest.TestCase):
                 config = json.loads((ROOT / name).read_text(encoding="utf-8"))["config"]
                 self.assertIn("password", config["step"]["reauth_confirm"]["data"])
                 self.assertIn("title", config["step"]["reauth_confirm"])
-                for key in ("invalid_auth", "cannot_connect", "invalid_scan_interval"):
+                for key in ("invalid_auth", "cannot_connect", "invalid_scan_interval", "invalid_fast_scan_interval"):
                     self.assertIn(key, config["error"])
                 self.assertIn("reauth_successful", config["abort"])
 

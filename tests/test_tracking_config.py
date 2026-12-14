@@ -87,6 +87,52 @@ def load_flow():
 flow = load_flow()
 
 
+class PollingConfigTests(unittest.IsolatedAsyncioTestCase):
+    async def test_setup_and_options_keep_independent_intervals(self):
+        config = flow.ZteNgRouterConfigFlow()
+        schema = (await config.async_step_user())["data_schema"]
+        login = {"host": "http://192.0.2.1", "password": "test"}
+        defaults = schema(login)
+        self.assertEqual(defaults["fast_scan_interval"], 5)
+        self.assertEqual(defaults["scan_interval"], 60)
+
+        values = schema({**login, "fast_scan_interval": "20", "scan_interval": 90})
+        data = (await config.async_step_user(values))["data"]
+        self.assertEqual(data["fast_scan_interval"], 20)
+        entry = types.SimpleNamespace(data=data, options={"sms_event_content": True})
+        options = flow.ZteNgRouterOptionsFlow(entry)
+        schema = (await options.async_step_init())["data_schema"]
+        self.assertEqual(schema({})["fast_scan_interval"], 20)
+        result = await options.async_step_init(schema({"fast_scan_interval": 120}))
+        entry.options = result["data"]
+        self.assertEqual(entry.options["scan_interval"], 90)
+        self.assertTrue(entry.options["sms_event_content"])
+        reopened = await flow.ZteNgRouterOptionsFlow(entry).async_step_init()
+        self.assertEqual(reopened["data_schema"]({})["fast_scan_interval"], 120)
+
+    async def test_existing_entry_without_fast_interval_keeps_slow_option(self):
+        entry = types.SimpleNamespace(data={"scan_interval": 60}, options={"scan_interval": 300})
+        options = flow.ZteNgRouterOptionsFlow(entry)
+        values = (await options.async_step_init())["data_schema"]({})
+        self.assertEqual(values["fast_scan_interval"], 5)
+        self.assertEqual(values["scan_interval"], 300)
+
+    async def test_interval_bounds_in_both_forms(self):
+        setup = await flow.ZteNgRouterConfigFlow().async_step_user()
+        options = await flow.ZteNgRouterOptionsFlow(
+            types.SimpleNamespace(data={}, options={})
+        ).async_step_init()
+        for form, required in ((setup, {"password": "test"}), (options, {})):
+            schema = form["data_schema"]
+            for key, minimum in (("fast_scan_interval", 2), ("scan_interval", 5)):
+                for value in (minimum, 3600):
+                    self.assertEqual(schema({**required, key: value})[key], value)
+                for value in (minimum - 1, 3601, "invalid"):
+                    with self.subTest(step=form["step_id"], key=key, value=value):
+                        with self.assertRaises(vol.Invalid):
+                            schema({**required, key: value})
+
+
 class TrackingConfigTests(unittest.IsolatedAsyncioTestCase):
     async def test_fingerprint_setup_normalizes_and_stores_without_changing_http_defaults(self):
         config = flow.ZteNgRouterConfigFlow()
@@ -114,10 +160,15 @@ class TrackingConfigTests(unittest.IsolatedAsyncioTestCase):
         result = await config.async_step_user(values)
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["errors"], {"tls_fingerprint": "invalid_tls_fingerprint"})
-        options = flow.ZteNgRouterOptionsFlow(types.SimpleNamespace(data={}, options={}))
-        result = await options.async_step_init(values)
+        entry = types.SimpleNamespace(data={}, options={"fast_scan_interval": 10, "password": "old"})
+        options = flow.ZteNgRouterOptionsFlow(entry)
+        result = await options.async_step_init({**values, "fast_scan_interval": 30})
         self.assertEqual(result["type"], "form")
         self.assertEqual(result["errors"], {"tls_fingerprint": "invalid_tls_fingerprint"})
+        retry = result["data_schema"]({})
+        self.assertEqual(retry["fast_scan_interval"], 30)
+        self.assertEqual(retry["password"], "")
+        self.assertEqual(entry.options, {"fast_scan_interval": 10, "password": "old"})
 
     async def test_options_can_clear_a_pin_stored_in_data_and_keep_verification_choice(self):
         entry = types.SimpleNamespace(
@@ -188,6 +239,8 @@ class TrackingConfigTests(unittest.IsolatedAsyncioTestCase):
             translations = json.loads(path.read_text())
             for section, step in (("config", "user"), ("options", "init")):
                 labels = translations[section]["step"][step]["data"]
+                self.assertIn("fast_scan_interval", labels)
+                self.assertIn("scan_interval", labels)
                 self.assertIn("track_wifi_clients", labels)
                 self.assertIn("client_consider_home", labels)
                 self.assertEqual("sms_event_content" in labels, section == "options")
