@@ -74,6 +74,22 @@
       "tls_fingerprint_requires_https": "A certificate fingerprint requires an https:// router URL. Clear it to use HTTP."
     }
   },
+  "services": {
+    "delete_sms": {
+      "name": "Delete SMS",
+      "description": "Permanently deletes one SMS from a router that supports UBUS.",
+      "fields": {
+        "entry_id": {
+          "name": "Router",
+          "description": "Select the router that received the SMS."
+        },
+        "id": {
+          "name": "Message ID",
+          "description": "Enter the positive numeric ID from the received SMS event, not the sender's phone number."
+        }
+      }
+    }
+  },
   "exceptions": {
     "switch_on_failed": {
       "message": "Could not turn on {name}. The router action failed or could not be confirmed."
@@ -95,6 +111,12 @@
     },
     "sms_send_failed": {
       "message": "SMS sending failed or could not be confirmed. Check the router before retrying to avoid duplicate messages."
+    },
+    "sms_delete_failed": {
+      "message": "The router did not confirm SMS deletion. Check the inbox before trying again."
+    },
+    "sms_delete_unsupported": {
+      "message": "Deleting SMS requires a router using UBUS. GoForm is not supported."
     },
     "sms_encryption_unavailable": {
       "message": "SMS encryption is not ready or could not be determined for this router."

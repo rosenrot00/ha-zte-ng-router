@@ -74,6 +74,22 @@
       "tls_fingerprint_requires_https": "Ein Zertifikats-Fingerprint benoetigt eine https://-Router-URL. Fuer HTTP das Feld leeren."
     }
   },
+  "services": {
+    "delete_sms": {
+      "name": "SMS loeschen",
+      "description": "Loescht eine einzelne SMS dauerhaft von einem Router mit UBUS-Unterstuetzung.",
+      "fields": {
+        "entry_id": {
+          "name": "Router",
+          "description": "Waehle den Router aus, der die SMS empfangen hat."
+        },
+        "id": {
+          "name": "Nachrichten-ID",
+          "description": "Gib die positive Zahl aus dem Feld id des SMS-Ereignisses ein, nicht die Telefonnummer des Absenders."
+        }
+      }
+    }
+  },
   "exceptions": {
     "switch_on_failed": {
       "message": "{name} konnte nicht eingeschaltet werden. Die Routeraktion ist fehlgeschlagen oder konnte nicht bestaetigt werden."
@@ -95,6 +111,12 @@
     },
     "sms_send_failed": {
       "message": "Der SMS-Versand ist fehlgeschlagen oder konnte nicht bestaetigt werden. Pruefe den Router vor einem erneuten Versuch, um doppelte Nachrichten zu vermeiden."
+    },
+    "sms_delete_failed": {
+      "message": "Der Router hat das Loeschen der SMS nicht bestaetigt. Pruefe vor einem erneuten Versuch den Posteingang."
+    },
+    "sms_delete_unsupported": {
+      "message": "Das Loeschen von SMS erfordert einen Router mit UBUS. GoForm wird nicht unterstuetzt."
     },
     "sms_encryption_unavailable": {
       "message": "Die SMS-Verschluesselung ist noch nicht bereit oder konnte fuer diesen Router nicht ermittelt werden."

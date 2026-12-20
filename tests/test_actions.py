@@ -250,6 +250,7 @@ class ActionTranslationTests(unittest.TestCase):
             "button_action_failed": {"name"}, "cell_lock_text_missing": {"kind"},
             "invalid_cell_lock": {"kind", "format"}, "invalid_sms": set(),
             "sms_send_failed": set(), "sms_encryption_unavailable": set(),
+            "sms_delete_failed": set(), "sms_delete_unsupported": set(),
             "firmware_command_unavailable": set(),
         }
         documents = [json.loads((root / name).read_text())["exceptions"]

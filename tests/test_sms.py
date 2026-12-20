@@ -2,6 +2,7 @@
 
 import base64
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import types
@@ -158,6 +159,90 @@ class SmsFieldsTests(unittest.TestCase):
         self.assertEqual(plain._encrypt_sms_field("hello"), "hello")
         self.assertEqual(plain._decrypt_sms_field(first), "hello")
         self.assertEqual(plain._sms_encryption, "aes_gcm")
+
+
+class SmsDeleteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_one_delete_for_one_id_then_poll_the_delete_status(self):
+        router = api("MC8512")
+        requests = []
+        replies = iter(([0], [0, {"sms_cmd_status_result": 1}],
+                        [0, {"sms_cmd": "6", "sms_cmd_status_result": "3"}]))
+
+        def post(_url, *, data, headers, **_):
+            request, = json.loads(data)
+            requests.append((headers["Z-Mode"], headers["Z-Tag"], request["params"]))
+            self.assertTrue(router._request_lock.locked())
+            context = AsyncMock()
+            context.__aenter__.return_value = types.SimpleNamespace(
+                raise_for_status=lambda: None,
+                json=AsyncMock(return_value=[{"id": request["id"], "result": next(replies)}]),
+            )
+            return context
+
+        router._session = types.SimpleNamespace(post=post)
+        with patch("asyncio.sleep", new_callable=AsyncMock) as sleep:
+            self.assertTrue(await router.async_delete_sms(42))
+        status = ("0", "zwrt_wms_get_cmd_status",
+                  ["test-session", "zwrt_wms", "zwrt_wms_get_cmd_status", {"sms_cmd": 6}])
+        self.assertEqual(requests, [
+            ("1", "zwrt_wms_delete_sms",
+             ["test-session", "zwrt_wms", "zwrt_wms_delete_sms", {"id": "42;"}]),
+            status, status,
+        ])
+        sleep.assert_awaited_once_with(1)
+
+    async def test_rejects_invalid_or_multiple_ids_before_login(self):
+        router = api()
+        router._async_ensure_logged_in = AsyncMock()
+        router.async_call_ubus = AsyncMock()
+        for value in (0, -1, "0", "01", True, False, 1.0, None, [], [1, 2], "", "1;",
+                      "1;2", "1,2", " 1", "1\n", "all", "*", "1e2", 2147483648):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                await router.async_delete_sms(value)
+        router._async_ensure_logged_in.assert_not_awaited()
+        router.async_call_ubus.assert_not_awaited()
+
+    async def test_goform_does_not_attempt_any_delete(self):
+        router = api()
+        router._api_mode = "goform"
+        router.async_call_ubus = AsyncMock()
+        router._async_goform_set = AsyncMock()
+        with self.assertRaisesRegex(ValueError, "UBUS"):
+            await router.async_delete_sms("42")
+        router.async_call_ubus.assert_not_awaited()
+        router._async_goform_set.assert_not_awaited()
+
+    async def test_status_denial_stops_polling_without_replaying_the_write(self):
+        router = api()
+        router.async_call_ubus = AsyncMock(side_effect=[
+            {"success": True}, {"success": False, "error": {"code": -32002}},
+        ])
+        with patch("asyncio.sleep", new_callable=AsyncMock) as sleep:
+            self.assertFalse(await router.async_delete_sms("42"))
+        sleep.assert_not_awaited()
+        self.assertEqual(router.async_call_ubus.await_count, 2)
+
+    async def test_rejected_and_unconfirmed_deletes_are_not_replayed(self):
+        for reply in ({"success": False}, {"success": True, "data": {"result": "failure"}}):
+            router = api()
+            router.async_call_ubus = AsyncMock(return_value=reply)
+            self.assertFalse(await router.async_delete_sms("42"))
+            router.async_call_ubus.assert_awaited_once()
+            self.assertFalse(router.async_call_ubus.call_args.kwargs["retry_on_connreset_104"])
+
+        for status, count in (({"sms_cmd_status_result": 2}, 1),
+                              ({"sms_cmd_status_result": "1"}, 20),
+                              ({"sms_cmd": 4, "sms_cmd_status_result": 3}, 20)):
+            with self.subTest(status=status), patch("asyncio.sleep", new_callable=AsyncMock):
+                router = api()
+                router.async_call_ubus = AsyncMock(side_effect=[
+                    {"success": True}, *[{"success": True, "data": status}] * count,
+                ])
+                self.assertFalse(await router.async_delete_sms("42"))
+                self.assertEqual(
+                    [call.args[0]["method"] for call in router.async_call_ubus.await_args_list],
+                    ["zwrt_wms_delete_sms"] + ["zwrt_wms_get_cmd_status"] * count,
+                )
 
 
 class SmsSendTests(unittest.IsolatedAsyncioTestCase):

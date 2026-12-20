@@ -67,6 +67,19 @@ class ZteAuthError(ZteLoginRejected):
     """
 
 
+class ZteSmsDeleteUnsupported(ValueError):
+    """The active router protocol has no supported SMS deletion command."""
+
+
+def normalize_sms_id(value: Any) -> str:
+    """Accept one positive decimal ID, never a router command or ID list."""
+    if isinstance(value, (int, str)) and not isinstance(value, bool):
+        sms_id = str(value)
+        if re.fullmatch(r"[1-9][0-9]{0,9}", sms_id) and int(sms_id) <= 2_147_483_647:
+            return sms_id
+    raise ValueError("Expected a single positive SMS ID")
+
+
 class ZteRouterApi:
     """Async low-level API wrapper for ZTE 5G routers (e.g. G5TC)."""
     _GOFORM_MAX_CONCURRENCY = 8
@@ -74,6 +87,8 @@ class ZteRouterApi:
     _WIFI_CLIENT_PAGE_SIZE = 64
     _MAX_WIFI_CLIENTS = 2048
     _OPTIONAL_UBUS_RETRY_SECONDS = 3600
+    _SMS_CMD_SEND = 4
+    _SMS_CMD_DELETE = 6
     _GSM7_TABLE_HEX = {
         "000A", "000C", "000D", "0020", "0021", "0022", "0023", "0024", "0025",
         "0026", "0027", "0028", "0029", "002A", "002B", "002C", "002D", "002E",
@@ -2479,23 +2494,51 @@ class ZteRouterApi:
                 )
             return False
 
-        status_call = self.build_ubus_call("zwrt_wms", "zwrt_wms_get_cmd_status", {"sms_cmd": 4})
         await asyncio.sleep(1)
-        for _ in range(20):
-            status_res = await self.async_call_ubus(status_call, z_mode_override="0")
-            if status_res.get("success"):
-                status_data = status_res.get("data") or {}
-                cmd_result = str(status_data.get("sms_cmd_status_result"))
-                if cmd_result == "3":
-                    return True
-                if cmd_result == "2":
-                    _LOGGER.warning(
-                        "Router reported SMS send failure (status 2; encryption=%s)",
-                        "aes_gcm" if payload["number"] != number else "plain",
-                    )
-                    return False
-            await asyncio.sleep(1)
+        return await self._async_wait_sms_command(self._SMS_CMD_SEND)
 
+    async def async_delete_sms(self, sms_id: str | int) -> bool:
+        """Delete exactly one SMS using the WebUI's UBUS delete command."""
+        message_id = normalize_sms_id(sms_id)
+        async with self._request_lock:
+            await self._async_ensure_logged_in()
+            if self._api_mode != "ubus":
+                raise ZteSmsDeleteUnsupported("Deleting SMS requires UBUS")
+
+            # The router accepts a semicolon-terminated list. Supply one ID
+            # and never replay a destructive write after a connection reset.
+            call = self.build_ubus_call("zwrt_wms", "zwrt_wms_delete_sms", {"id": f"{message_id};"})
+            response = await self.async_call_ubus(call, retry_on_connreset_104=False)
+            if not response.get("success"):
+                return False
+            data = response.get("data")
+            if data is not None and (
+                not isinstance(data, dict)
+                or str(data.get("result", "0")).lower() not in {"0", "success", "true"}
+            ):
+                return False
+            return await self._async_wait_sms_command(self._SMS_CMD_DELETE)
+
+    async def _async_wait_sms_command(self, command: int) -> bool:
+        """Read command status while the caller holds the router request lock."""
+        status_call = self.build_ubus_call("zwrt_wms", "zwrt_wms_get_cmd_status", {"sms_cmd": command})
+        for attempt in range(20):
+            if attempt:
+                await asyncio.sleep(1)
+            status_res = await self.async_call_ubus(status_call, z_mode_override="0")
+            status_data = self._read_payload(status_res)
+            # A rejected status read is not a pending delete. Repeated reads
+            # could each trigger another login while holding the request lock.
+            if command == self._SMS_CMD_DELETE and not status_data:
+                return False
+            if str(status_data.get("sms_cmd", command)) != str(command):
+                continue
+            cmd_result = str(status_data.get("sms_cmd_status_result"))
+            if cmd_result == "3":
+                return True
+            if cmd_result == "2":
+                _LOGGER.warning("Router reported SMS command %s failure (status 2)", command)
+                return False
         return False
 
     async def async_set_5g_cell_lock_enabled(self, enabled: bool, *, value: str | None = None) -> bool:

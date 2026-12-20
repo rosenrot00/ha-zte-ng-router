@@ -30,6 +30,7 @@ from .const import (
     CONF_SMS_EVENT_CONTENT,
 )
 from .device_info import async_update_device_info
+from .services import async_setup_services
 from .sms_events import EVENT_SMS_RECEIVED, collect_new_incoming_sms, sms_event_data
 from .zte_api import ZteAuthError, ZteRouterApi
 
@@ -41,7 +42,8 @@ PLATFORMS: list[str] = ["sensor", "button", "switch", "text", "device_tracker"]
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up integration from YAML (not used, config flow only)."""
+    """Register integration actions once, independently of loaded routers."""
+    async_setup_services(hass)
     return True
 
 

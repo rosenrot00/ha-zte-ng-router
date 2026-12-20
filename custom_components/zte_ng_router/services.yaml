@@ -1,0 +1,12 @@
+delete_sms:
+  fields:
+    entry_id:
+      required: true
+      selector:
+        config_entry:
+          integration: zte_ng_router
+    id:
+      required: true
+      example: "42"
+      selector:
+        text:

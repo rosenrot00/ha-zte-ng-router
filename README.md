@@ -43,6 +43,7 @@ Feature availability depends on router model and firmware.
 - Optional WLAN/LAN client trackers with MAC/IP/hostname and presence history
 - SMS inbox readout (count, unread, storage capacity + timestamp of the latest message)
 - `zte_ng_router_sms_received` event for incoming SMS (see [Received SMS](#received-sms))
+- [Delete a single SMS by ID](#delete-an-sms) from an automation or Developer Tools (UBUS only)
 - SMS compose + send (via Home Assistant text field and button)  
 - Device information (model, firmware, IMEI/ICCID where available)  
 - Downloadable diagnostics with selected settings, login method, polling status, and firmware identity; no router URL or raw payloads
@@ -222,6 +223,30 @@ recorder. To keep future event payloads out of the database, add
 `zte_ng_router_sms_received` to
 [the recorder's excluded event types](https://www.home-assistant.io/integrations/recorder/#event_types).
 Disabling either option does not erase data already recorded.
+
+## Delete an SMS
+
+`zte_ng_router.delete_sms` permanently deletes **one** message on a router
+that supports the UBUS SMS delete command. Nothing is deleted automatically.
+In **Developer Tools > Actions**, select **ZTE NG Router: Delete SMS**, choose
+the router and enter the message ID, not the sender's number. The `Latest SMS`
+sensor shows the newest message's ID in its `latest_id` attribute.
+
+For an automation triggered by `zte_ng_router_sms_received`, add the following
+step **after** successfully processing or archiving the message. Both fields
+come from the event even when private SMS content is disabled:
+
+```yaml
+- action: zte_ng_router.delete_sms
+  data:
+    entry_id: "{{ trigger.event.data.entry_id }}"
+    id: "{{ trigger.event.data.id }}"
+```
+
+The action is available to administrators and automations. It accepts a single
+positive decimal ID, not a list. GoForm is not supported. If the router does
+not confirm deletion, check its inbox before retrying. Deleting from the router
+does not remove events or history already recorded by Home Assistant.
 
 ## SMS encryption
 
