@@ -80,6 +80,40 @@ def normalize_sms_id(value: Any) -> str:
     raise ValueError("Expected a single positive SMS ID")
 
 
+def _sms_delete_debug_reply(reply: dict[str, Any]) -> str:
+    """Keep UBUS result types and status codes, not IDs, free text or echoed requests."""
+    fields = ("result", "code", "status", "success", "sms_cmd", "sms_cmd_status_result")
+
+    def safe_value(value: Any) -> Any:
+        if value is None or isinstance(value, bool):
+            return value
+        if isinstance(value, int) and -99999 <= value <= 99999:
+            return value
+        if isinstance(value, str) and (
+            re.fullmatch(r"-?[0-9]{1,5}", value)
+            or value.lower() in {"", "ok", "success", "fail", "failed", "failure", "error",
+                                 "true", "false", "pending", "busy"}
+        ):
+            return value
+        return f"<redacted:{type(value).__name__}>"
+
+    def safe_payload(data: Any) -> Any:
+        if not isinstance(data, dict):
+            return safe_value(data)
+        return {key: safe_value(data[key]) for key in fields if key in data}
+
+    summary = {}
+    if "result" in reply:
+        result = reply["result"]
+        summary["result"] = (
+            [safe_payload(item) for item in result[:2]]
+            if isinstance(result, list) else safe_payload(result)
+        )
+    if "error" in reply:
+        summary["error"] = safe_payload(reply["error"])
+    return json.dumps(summary, separators=(",", ":"))
+
+
 class ZteRouterApi:
     """Async low-level API wrapper for ZTE 5G routers (e.g. G5TC)."""
     _GOFORM_MAX_CONCURRENCY = 8
@@ -1358,6 +1392,16 @@ class ZteRouterApi:
             call.get("method"),
             "error" in res0,
         )
+        if _LOGGER.isEnabledFor(logging.DEBUG) and service == "zwrt_wms":
+            params = call.get("params")
+            if method == "zwrt_wms_delete_sms" or (
+                method == "zwrt_wms_get_cmd_status"
+                and isinstance(params, dict)
+                and params.get("sms_cmd") == self._SMS_CMD_DELETE
+            ):
+                _LOGGER.debug(
+                    "SMS delete response: method=%s reply=%s", method, _sms_delete_debug_reply(res0)
+                )
 
         # Error case
         if "error" in res0:

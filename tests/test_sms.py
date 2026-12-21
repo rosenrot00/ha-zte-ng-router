@@ -161,6 +161,61 @@ class SmsFieldsTests(unittest.TestCase):
         self.assertEqual(plain._sms_encryption, "aes_gcm")
 
 
+class SmsDeleteLoggingTests(unittest.IsolatedAsyncioTestCase):
+    def router_with_reply(self, reply):
+        router = api("MC8512")
+        context = AsyncMock()
+        context.__aenter__.return_value = types.SimpleNamespace(
+            raise_for_status=lambda: None, json=AsyncMock(return_value=[reply]),
+        )
+        router._session = types.SimpleNamespace(post=lambda *args, **kwargs: context)
+        return router
+
+    async def test_debug_shows_the_unmodified_result_type_even_before_early_return(self):
+        for result in ([0, {"result": "1"}], [0, 1], ["0"], [5]):
+            with self.subTest(result=result):
+                router = self.router_with_reply({"result": result})
+                with self.assertLogs("zte_sms_test_api", "DEBUG") as logs:
+                    self.assertFalse(await router.async_delete_sms(123456))
+                lines = [line for line in logs.output if "SMS delete response:" in line]
+                self.assertEqual(len(lines), 1)
+                self.assertIn("method=zwrt_wms_delete_sms", lines[0])
+                self.assertEqual(json.loads(lines[0].split("reply=")[1]), {"result": result})
+
+    async def test_debug_limits_status_to_delete_and_does_not_log_private_fields(self):
+        payload = {"sms_cmd": "6", "sms_cmd_status_result": 3, "id": "123456",
+                   "number": "+49123456789", "content": "private text",
+                   "password": "secret", "result": "private text", "status": 49123456789}
+        router = self.router_with_reply({"id": 123456, "result": [0, payload]})
+        with self.assertLogs("zte_sms_test_api", "DEBUG") as logs:
+            for method, params in (
+                ("zwrt_wms_get_cmd_status", {"sms_cmd": 6}),
+                ("zwrt_wms_get_cmd_status", {"sms_cmd": 4}),
+                ("zte_libwms_send_sms", {}),
+                ("zte_libwms_get_sms_data", {}),
+            ):
+                reply = await router.async_call_ubus(router.build_ubus_call("zwrt_wms", method, params))
+                self.assertIs(reply["data"], payload)
+        lines = [line for line in logs.output if "SMS delete response:" in line]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("method=zwrt_wms_get_cmd_status", lines[0])
+        data = json.loads(lines[0].split("reply=")[1])["result"][1]
+        self.assertEqual(data["sms_cmd"], "6")
+        self.assertEqual(data["sms_cmd_status_result"], 3)
+        for private in ("123456", "private text", "secret", "test-session"):
+            self.assertNotIn(private, "\n".join(logs.output))
+
+    async def test_debug_keeps_rpc_code_but_not_error_text_and_is_off_at_info(self):
+        router = self.router_with_reply({"error": {"code": -32000, "message": "private text"}})
+        with self.assertLogs("zte_sms_test_api", "DEBUG") as logs:
+            self.assertFalse(await router.async_delete_sms(42))
+        self.assertIn('reply={"error":{"code":-32000}}', "\n".join(logs.output))
+        self.assertNotIn("private text", "\n".join(logs.output))
+        router = self.router_with_reply({"result": [0, {"result": "failure"}]})
+        with self.assertNoLogs("zte_sms_test_api", "INFO"):
+            self.assertFalse(await router.async_delete_sms(42))
+
+
 class SmsDeleteTests(unittest.IsolatedAsyncioTestCase):
     async def test_one_delete_for_one_id_then_poll_the_delete_status(self):
         router = api("MC8512")
