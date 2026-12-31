@@ -6,7 +6,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant import config_entries
-from homeassistant.const import CONF_HOST, CONF_PASSWORD
+from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 
 from .const import (
@@ -52,14 +52,14 @@ def _polling_fields(values: dict[str, Any]) -> dict[vol.Required, vol.All]:
 
 async def _async_validate_login(
     hass: HomeAssistant, *, host: str, password: str, verify_tls: bool,
-    tls_fingerprint: str = "",
+    tls_fingerprint: str = "", username: str = "",
 ) -> str | None:
     """Try a real login. Return an error key, or None when the router accepts it."""
     api = None
     try:
         api = ZteRouterApi(
             hass=hass, base_url=host, password=password, verify_tls=verify_tls,
-            tls_fingerprint=tls_fingerprint,
+            tls_fingerprint=tls_fingerprint, username=username,
         )
         await api.async_init_session()
         await api.async_login()
@@ -90,6 +90,7 @@ class ZteNgRouterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             host = user_input[CONF_HOST]
+            username = user_input.get(CONF_USERNAME, "").strip()
             name = user_input[CONF_NAME]
             scan_interval = user_input[CONF_SCAN_INTERVAL]
             fast_scan_interval = user_input.get(
@@ -113,6 +114,7 @@ class ZteNgRouterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 login_error = await _async_validate_login(
                     self.hass,
                     host=host,
+                    username=username,
                     password=user_input[CONF_PASSWORD],
                     verify_tls=user_input[CONF_VERIFY_TLS],
                     tls_fingerprint=fingerprint,
@@ -126,6 +128,7 @@ class ZteNgRouterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                     data={
                         CONF_NAME: name,
                         CONF_HOST: host,
+                        CONF_USERNAME: username,
                         CONF_PASSWORD: user_input[CONF_PASSWORD],
                         CONF_VERIFY_TLS: user_input[CONF_VERIFY_TLS],
                         CONF_TLS_FINGERPRINT: fingerprint,
@@ -148,6 +151,7 @@ class ZteNgRouterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 vol.Required(
                     CONF_HOST, default=previous.get(CONF_HOST, "http://192.168.0.1")
                 ): str,
+                vol.Optional(CONF_USERNAME, default=previous.get(CONF_USERNAME, "")): str,
                 vol.Required(CONF_PASSWORD): str,
                 vol.Optional(
                     CONF_VERIFY_TLS, default=previous.get(CONF_VERIFY_TLS, False)
@@ -175,14 +179,15 @@ class ZteNgRouterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_reauth(self, entry_data: dict[str, Any]):
-        """Start reauthentication after the stored password stopped working."""
+        """Start reauthentication after the stored credentials stopped working."""
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(self, user_input: dict[str, Any] | None = None):
-        """Ask for the router password again and verify it with a live login."""
+        """Verify updated credentials with a live login."""
         entry = self.hass.config_entries.async_get_entry(self.context["entry_id"])
         assert entry is not None
         errors: dict[str, str] = {}
+        username = entry.options.get(CONF_USERNAME, entry.data.get(CONF_USERNAME, ""))
 
         if user_input is not None:
             # Same precedence as setup: options override the original entry data.
@@ -190,30 +195,33 @@ class ZteNgRouterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             verify_tls = entry.options.get(
                 CONF_VERIFY_TLS, entry.data.get(CONF_VERIFY_TLS, False)
             )
+            username = user_input.get(CONF_USERNAME, username).strip()
             password = user_input[CONF_PASSWORD]
             login_error = await _async_validate_login(
-                self.hass, host=host, password=password, verify_tls=verify_tls,
+                self.hass, host=host, username=username, password=password, verify_tls=verify_tls,
                 tls_fingerprint=entry.options.get(CONF_TLS_FINGERPRINT, entry.data.get(CONF_TLS_FINGERPRINT, "")),
             )
             if login_error:
                 errors["base"] = login_error
             else:
-                # Store the new password in data and drop a stale copy in options,
-                # which would otherwise keep taking precedence.
+                # Old credentials in options must not override the verified pair.
                 new_options = {
                     key: value
                     for key, value in entry.options.items()
-                    if key != CONF_PASSWORD
+                    if key not in (CONF_USERNAME, CONF_PASSWORD)
                 }
                 return self.async_update_reload_and_abort(
                     entry,
-                    data={**entry.data, CONF_PASSWORD: password},
+                    data={**entry.data, CONF_USERNAME: username, CONF_PASSWORD: password},
                     options=new_options,
                 )
 
         return self.async_show_form(
             step_id="reauth_confirm",
-            data_schema=vol.Schema({vol.Required(CONF_PASSWORD): str}),
+            data_schema=vol.Schema({
+                vol.Optional(CONF_USERNAME, default=username): str,
+                vol.Required(CONF_PASSWORD): str,
+            }),
             errors=errors,
             description_placeholders={"name": entry.title},
         )
@@ -244,6 +252,8 @@ class ZteNgRouterOptionsFlow(
             options.update(
                 {key: value for key, value in user_input.items() if key != CONF_PASSWORD}
             )
+            if CONF_USERNAME in user_input:
+                options[CONF_USERNAME] = user_input[CONF_USERNAME].strip()
             try:
                 options[CONF_TLS_FINGERPRINT] = normalize_tls_fingerprint(
                     options.get(CONF_TLS_FINGERPRINT, data.get(CONF_TLS_FINGERPRINT, "")),
@@ -265,6 +275,7 @@ class ZteNgRouterOptionsFlow(
                     CONF_HOST,
                     default=current.get(CONF_HOST, "http://192.168.0.1"),
                 ): str,
+                vol.Optional(CONF_USERNAME, default=current.get(CONF_USERNAME, "")): str,
                 vol.Optional(
                     CONF_PASSWORD,
                     default="",

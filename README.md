@@ -164,10 +164,15 @@ not a timestamp.
 
 ## Authentication
 
-The integration verifies the router login during setup. When the router confirms
-that it rejected the stored password, Home Assistant asks you for the new password
-and polling pauses. Connection errors or ambiguous login replies do not trigger
-reauthentication.
+Leave **Router username** blank unless your router's web interface requires it.
+For the Vodafone Italy G5 Max (MC7520, firmware B09), a user reported that
+`User` is required alongside the web interface password ([issue #26](https://github.com/rosenrot00/ha-zte-ng-router/issues/26)).
+The username is sent only with UBUS login. You can change or clear it under
+**Configure**. Existing password-only setups need no changes.
+
+The integration verifies the login during setup. If the router rejects the
+stored credentials, polling pauses and Home Assistant asks you to sign in
+again. Connection errors or ambiguous replies do not trigger reauthentication.
 
 ## Requirements
 
@@ -264,3 +269,6 @@ If neither metadata nor inbox messages identify the SMS format (for example, an
 unknown model with an empty inbox), sending is blocked with an explanatory error
 rather than guessing or sending a test SMS. SMS reads remain batched. Failed
 sends are not retried with a different encryption mode.
+
+The SMS format on the Vodafone Italy MC7520 B09 has not been confirmed. The
+MC7520 model number alone does not select an SMS format.

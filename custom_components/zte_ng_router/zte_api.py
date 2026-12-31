@@ -154,11 +154,13 @@ class ZteRouterApi:
         session: ClientSession | None = None,
         track_clients: bool = False,
         tls_fingerprint: str | None = None,
+        username: str = "",
     ) -> None:
         # base_url like "http://192.168.254.1" or "https://192.168.254.1"
         self.hass = hass
         self.base_url = base_url.rstrip("/")
         self._browser_base_url = self._strip_url_userinfo(self.base_url)
+        self.username = username.strip()
         self.password = password
         self.verify_tls = verify_tls
         self.tls_fingerprint = normalize_tls_fingerprint(tls_fingerprint, self.base_url)
@@ -719,11 +721,15 @@ class ZteRouterApi:
         pw_hash = self.sha256(self.password)
         final = self.sha256(pw_hash + salt)
 
-        # 3) login
+        # Some carrier firmwares require the WebUI username. Other routers
+        # expect only the password, not an empty username.
+        params = {"password": final}
+        if self.username:
+            params["username"] = self.username
         login_req = {
             "service": "zwrt_web",
             "method": "web_login",
-            "params": {"password": final},
+            "params": params,
         }
         login_res = await self.async_call_ubus(
             login_req,

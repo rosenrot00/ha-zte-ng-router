@@ -61,9 +61,9 @@ def _entry():
     return types.SimpleNamespace(
         entry_id="entry-id",
         data={"host": "https://user:url-secret@192.0.2.1", "password": "data-secret",
-              "scan_interval": 30, "verify_tls": True},
+              "username": "user-secret", "scan_interval": 30, "verify_tls": True},
         options={"host": "https://example.org/?token=option-secret", "token": "do-not-export",
-                 "future_setting": "future-secret", "scan_interval": 60,
+                 "username": "option-user-secret", "future_setting": "future-secret", "scan_interval": 60,
                  "fast_scan_interval": "not-a-number-secret"},
     )
 

@@ -40,6 +40,24 @@ LESS_ATTEMPTS = {"success": True, "data": {"zte_web_sault": "other", "login_fail
 
 
 class ApiLoginTests(unittest.IsolatedAsyncioTestCase):
+    async def test_username_is_only_added_to_web_login_when_configured(self):
+        for username in ("", "  ", " User ", "MixedCase"):
+            with self.subTest(username=username):
+                api = ZteRouterApi(session=object(), username=username, password="pw")
+                api._async_setup_http_encryption = AsyncMock()
+                api.async_call_ubus = AsyncMock(side_effect=[
+                    SALT_OK, {"success": True, "data": {"ubus_rpc_session": "session"}},
+                ])
+                await api.async_login()
+                info, login = api.async_call_ubus.await_args_list
+                self.assertEqual(info.args[0]["params"], {})
+                expected = {"password": api.sha256(api.sha256("pw") + "salt")}
+                if username.strip():
+                    expected["username"] = username.strip()
+                self.assertEqual(login.args[0], {
+                    "service": "zwrt_web", "method": "web_login", "params": expected,
+                })
+
     async def test_temporary_session_is_logged_out_without_retry(self):
         api = router()
         api._logged_in = True
@@ -142,7 +160,7 @@ class ApiLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(api._logged_in)
 
     async def test_goform_success_sets_mode_and_login_state(self):
-        api = router()
+        api = ZteRouterApi(session=object(), username="User")
         api.async_call_ubus = AsyncMock(return_value={"data": {}})
         api._async_goform_init_session = AsyncMock()
         api._async_goform_get = AsyncMock(return_value={"LD": "nonce"})
@@ -152,6 +170,7 @@ class ApiLoginTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertTrue(api._logged_in)
         self.assertEqual(api._api_mode, "goform")
+        self.assertNotIn("username", api._async_goform_set.await_args.args[0])
 
     async def test_connection_problems_are_not_reported_as_auth_errors(self):
         api = router()
@@ -193,6 +212,7 @@ def load_config_flow(validate_api):
     const = types.ModuleType("homeassistant.const")
     const.CONF_HOST = "host"
     const.CONF_PASSWORD = "password"
+    const.CONF_USERNAME = "username"
     core = types.ModuleType("homeassistant.core")
     core.HomeAssistant = object
     core.callback = lambda func: func
@@ -342,16 +362,25 @@ class UserStepTests(unittest.IsolatedAsyncioTestCase):
         await flow.async_step_user(dict(USER_INPUT))
         flow.async_create_entry.assert_called_once()
         flow.async_show_form.assert_not_called()
+        self.assertEqual(FakeApi.instances[0].kwargs["username"], "")
+
+    async def test_setup_verifies_and_stores_trimmed_username(self):
+        flow = _flow()
+        await flow.async_step_user(dict(USER_INPUT, username=" User "))
+        self.assertEqual(FakeApi.instances[0].kwargs["username"], "User")
+        self.assertEqual(flow.async_create_entry.call_args.kwargs["data"]["username"], "User")
 
     async def test_wrong_password_shows_error_and_keeps_typed_values(self):
         FakeApi.outcome = ZteAuthError("rejected")
         flow = _flow()
-        await flow.async_step_user(dict(USER_INPUT, host="https://router.example", fast_scan_interval=30))
+        await flow.async_step_user(dict(USER_INPUT, host="https://router.example", username="User",
+                                        fast_scan_interval=30))
 
         flow.async_create_entry.assert_not_called()
         kwargs = flow.async_show_form.call_args.kwargs
         self.assertEqual(kwargs["errors"], {"base": "invalid_auth"})
         self.assertEqual(_schema_default(kwargs["data_schema"], "host"), "https://router.example")
+        self.assertEqual(_schema_default(kwargs["data_schema"], "username"), "User")
         self.assertEqual(_schema_default(kwargs["data_schema"], "name"), "My router")
         self.assertEqual(_schema_default(kwargs["data_schema"], "fast_scan_interval"), 30)
 
@@ -389,6 +418,22 @@ class ReauthTests(unittest.IsolatedAsyncioTestCase):
         kwargs = flow.async_show_form.call_args.kwargs
         self.assertEqual(kwargs["step_id"], "reauth_confirm")
         self.assertEqual(kwargs["errors"], {})
+        self.assertEqual(_schema_default(kwargs["data_schema"], "username"), "")
+
+    async def test_reauth_uses_active_username_and_saves_only_the_verified_credentials(self):
+        self.entry.data["username"] = "original"
+        self.entry.options.update(username="User", scan_interval=300)
+        for submitted, expected in (({}, "User"), ({"username": " New "}, "New"), ({"username": ""}, "")):
+            with self.subTest(submitted=submitted):
+                flow = _flow(self.entry)
+                await flow.async_step_reauth({})
+                schema = flow.async_show_form.call_args.kwargs["data_schema"]
+                self.assertEqual(_schema_default(schema, "username"), "User")
+                await flow.async_step_reauth_confirm({"password": "new", **submitted})
+                self.assertEqual(FakeApi.instances[-1].kwargs["username"], expected)
+                saved = flow.async_update_reload_and_abort.call_args.kwargs
+                self.assertEqual(saved["data"]["username"], expected)
+                self.assertEqual(saved["options"], {"scan_interval": 300})
 
     async def test_wrong_password_stays_on_the_form(self):
         FakeApi.outcome = ZteAuthError("rejected")
@@ -428,6 +473,7 @@ class TranslationTests(unittest.TestCase):
             with self.subTest(file=name):
                 config = json.loads((ROOT / name).read_text(encoding="utf-8"))["config"]
                 self.assertIn("password", config["step"]["reauth_confirm"]["data"])
+                self.assertIn("username", config["step"]["reauth_confirm"]["data"])
                 self.assertIn("title", config["step"]["reauth_confirm"])
                 for key in ("invalid_auth", "cannot_connect", "invalid_scan_interval", "invalid_fast_scan_interval"):
                     self.assertIn(key, config["error"])

@@ -6,6 +6,7 @@
         "data": {
           "name": "Name",
           "host": "Router URL",
+          "username": "Router username (optional)",
           "password": "Router password",
           "verify_tls": "Verify TLS certificate",
           "tls_fingerprint": "TLS certificate SHA-256 fingerprint (optional)",
@@ -15,6 +16,7 @@
           "client_consider_home": "Client absence grace period (seconds)"
         },
         "data_description": {
+          "username": "Leave blank unless the router's web interface requires a username.",
           "tls_fingerprint": "HTTPS only. Enter a fingerprint verified independently. Colons and uppercase are accepted. Overrides certificate verification; leave empty to use the Verify TLS certificate setting.",
           "track_wifi_clients": "Read-only WLAN and LAN device discovery during slow polling. New trackers are disabled until enabled in the entity settings.",
           "client_consider_home": "Confirmed absence before reporting a client away. Default 180 seconds; errors and polling pauses reset the grace period."
@@ -22,8 +24,9 @@
       },
       "reauth_confirm": {
         "title": "Reauthenticate {name}",
-        "description": "The router rejected the stored password. Enter the current router password.",
+        "description": "The router rejected the stored credentials. Enter the current password and, if required, the username.",
         "data": {
+          "username": "Router username (optional)",
           "password": "Router password"
         }
       }
@@ -31,7 +34,7 @@
     "error": {
       "invalid_scan_interval": "The slow polling interval must be between 5 and 3600 seconds.",
       "invalid_fast_scan_interval": "The fast polling interval must be between 2 and 3600 seconds.",
-      "invalid_auth": "The router rejected the password.",
+      "invalid_auth": "The router rejected the login. Check the password and username.",
       "cannot_connect": "Could not log in to the router. Check the router URL and that it is reachable.",
       "invalid_tls_fingerprint": "Enter a SHA-256 fingerprint with 64 hexadecimal characters, optionally separated by colons.",
       "tls_fingerprint_requires_https": "A certificate fingerprint requires an https:// router URL. Clear it to use HTTP.",
@@ -50,6 +53,7 @@
         "title": "ZTE NG Router Options",
         "data": {
           "host": "Router URL",
+          "username": "Router username (optional)",
           "password": "New router password (leave empty to keep current)",
           "verify_tls": "Verify TLS certificate",
           "tls_fingerprint": "TLS certificate SHA-256 fingerprint (optional)",
@@ -61,6 +65,7 @@
           "sms_legacy_preview": "Restore the SMS preview in the Latest SMS sensor"
         },
         "data_description": {
+          "username": "Clear this field to log in with just the password.",
           "tls_fingerprint": "HTTPS only. Overrides certificate verification. Clear this field to restore the Verify TLS certificate setting. A changed certificate requires a newly verified fingerprint.",
           "track_wifi_clients": "Read-only WLAN and LAN device discovery during slow polling. Enable wanted trackers under Settings > Devices & services > Entities, including disabled entities.",
           "client_consider_home": "Confirmed absence before reporting a client away (0-3600 seconds). Errors and polling pauses reset the grace period.",

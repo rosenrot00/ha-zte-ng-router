@@ -42,6 +42,7 @@ def load_flow():
     const = types.ModuleType("homeassistant.const")
     const.CONF_HOST = "host"
     const.CONF_PASSWORD = "password"
+    const.CONF_USERNAME = "username"
     core = types.ModuleType("homeassistant.core")
     core.HomeAssistant = object
     core.callback = lambda f: f
@@ -134,6 +135,22 @@ class PollingConfigTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TrackingConfigTests(unittest.IsolatedAsyncioTestCase):
+    async def test_username_is_optional_and_can_be_cleared_without_changing_password(self):
+        config = flow.ZteNgRouterConfigFlow()
+        schema = (await config.async_step_user())["data_schema"]
+        values = schema({"password": "test"})
+        self.assertEqual(values["username"], "")
+        values["username"] = "User"
+        entry = types.SimpleNamespace(data=(await config.async_step_user(values))["data"], options={})
+        for previous, submitted, expected in (("User", " Other ", "Other"), ("Other", "", "")):
+            options = flow.ZteNgRouterOptionsFlow(entry)
+            schema = (await options.async_step_init())["data_schema"]
+            self.assertEqual(schema({})["username"], previous)
+            entry.options = (await options.async_step_init(schema({"username": submitted})))["data"]
+            self.assertEqual(entry.options["username"], expected)
+            self.assertNotIn("password", entry.options)
+            self.assertEqual(entry.data["password"], "test")
+
     async def test_fingerprint_setup_normalizes_and_stores_without_changing_http_defaults(self):
         config = flow.ZteNgRouterConfigFlow()
         form = await config.async_step_user()
@@ -239,6 +256,7 @@ class TrackingConfigTests(unittest.IsolatedAsyncioTestCase):
             translations = json.loads(path.read_text())
             for section, step in (("config", "user"), ("options", "init")):
                 labels = translations[section]["step"][step]["data"]
+                self.assertIn("username", labels)
                 self.assertIn("fast_scan_interval", labels)
                 self.assertIn("scan_interval", labels)
                 self.assertIn("track_wifi_clients", labels)
